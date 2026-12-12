@@ -13,3 +13,9 @@
 # 示例：临时替换镜像内的 sglang 文件（decode.py/scheduler.py 放 assets/patch/）
 # cp $SGLANG_PIPELINE_ASSETS/patch/decode.py /sgl-workspace/sglang/python/sglang/srt/disaggregation/decode.py
 # cp $SGLANG_PIPELINE_ASSETS/patch/scheduler.py /sgl-workspace/sglang/python/sglang/srt/managers/scheduler.py
+
+# 用本地代码仓的 simple_eval_mmmu_vlm.py 覆盖镜像自带的那份
+# /root/sglang 是初始化建好的仓软链 (指向本流水线仓挂载的 sglang 副本);
+# 目标路径按镜像自带代码位置写死, 换镜像后先用
+# python3 -c "import sglang; print(sglang.__file__)" 确认实际加载路径
+cp /root/sglang/python/sglang/test/simple_eval_mmmu_vlm.py /sgl-workspace/sglang/python/sglang/test/simple_eval_mmmu_vlm.py
