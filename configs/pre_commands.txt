@@ -19,3 +19,14 @@
 # 目标路径按镜像自带代码位置写死, 换镜像后先用
 # python3 -c "import sglang; print(sglang.__file__)" 确认实际加载路径
 cp /root/sglang/python/sglang/test/simple_eval_mmmu_vlm.py /sgl-workspace/sglang/python/sglang/test/simple_eval_mmmu_vlm.py
+
+# 精度用例 (evalscope): 每次 run 在容器内重建 evalscope 用的 venv
+# 背景: run_evalscope.sh 用相对路径 test_env_evalscope (相对 cwd=仓根) 建/用 venv,
+# 而仓是宿主机与容器共享的持久目录 —— 宿主机 (conda) 或旧镜像建过的 venv 会留下
+# 指向不存在解释器的 bin/python (断链); venv 自身对已存在的符号链接不重建, 于是
+# ensurepip 启动时直接报 Error: [Errno 2] No such file or directory: .../bin/python,
+# 脚本 set -e 退出 1, 用例报 CalledProcessError。
+# --clear: 先清空残留再按容器内 python3 重建 (修断链/清混合状态);
+# --system-site-packages: 让 venv 直接可见镜像已装的 evalscope, 脚本随即走
+# "复用系统 evalscope" 分支 exit 0, 不联网重装。
+python3 -m venv --clear --system-site-packages /root/sglang/test_env_evalscope
