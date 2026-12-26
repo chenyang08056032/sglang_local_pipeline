@@ -6,6 +6,7 @@
 → 多机用例: 各角色独立 docker run → 拉回日志
 """
 
+import hashlib
 import json
 import os
 import re
@@ -825,11 +826,72 @@ def _stage_pipeline_assets(node, host_dir, dry_run=False):
                                     "流水线资产", dry_run)
 
 
+# 需要 Rust server 扩展 (_server*.so) 的测试文件特征: pipeline 扫描选中用例
+# 源码判断是否需要提前准备
+_RUST_EXT_NEED_MARKERS = (
+    "SGLANG_RUST_SERVER",
+    "rust_extensions._server",
+    "PREBUILT_RUST_EXT_DIR",
+)
+
+
+def _suite_needs_rust_server_ext(cfg, suite):
+    """该用例是否依赖 sglang.srt.rust_extensions._server (*.so)。"""
+    if not suite.file:
+        return False
+    path = os.path.join(cfg.run.repo, suite.file)
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+            text = fh.read()
+    except OSError:
+        return False
+    return any(marker in text for marker in _RUST_EXT_NEED_MARKERS)
+
+
+def _any_suite_needs_rust_server_ext(cfg):
+    return any(_suite_needs_rust_server_ext(cfg, s) for s in cfg.suites)
+
+
+def _node_needs_rust_server_ext(cfg, node):
+    """该节点分配到的单机用例是否需要 Rust server 扩展。"""
+    return any(
+        (not s.roles and not s.multinode and s.node == node.host
+         and _suite_needs_rust_server_ext(cfg, s))
+        for s in cfg.suites)
+
+
+def _rust_ext_ensure_parts(cfg):
+    """容器内准备 _server*.so 的命令段 (仅检测到需要时调用)。
+
+    脚本优先复用缓存 (RUST_EXT_CACHE_ROOT=<workspace>/npu-pkgs/rust, 其下按
+    <image_hash>/<source_fp> 隔离), 缓存未命中才安装工具链并从容器内导入的
+    sglang 源码编译; 失败不中止共享容器初始化
+    (只打印 WARN, 需要它的用例在 setUpClass 会自行报错), 避免影响同节点
+    其他无关用例。
+    """
+    image_hash = hashlib.sha1(
+        cfg.run.docker.image.encode("utf-8")).hexdigest()[:12]
+    script = f"{_PIPELINE_ASSETS_CONTAINER}/rust/ensure_rust_server_ext.sh"
+    cache_root = f"{cfg.run.workspace}/npu-pkgs/rust"
+    env = (f"RUST_EXT_CACHE_ROOT={shlex.quote(cache_root)} "
+           f"RUST_EXT_CACHE_KEY={shlex.quote(image_hash)}")
+    return [
+        f"if [ -f {shlex.quote(script)} ]; then "
+        f"echo '[rust-server-ext] 用例需要 _server*.so, 检查缓存/按需编译'; "
+        f"if {env} bash {shlex.quote(script)}; then "
+        f"echo '[rust-server-ext] 准备完成'; "
+        f"else echo '[rust-server-ext] [WARN] 准备失败 (需要它的用例会自行报错, "
+        f"详见上方日志)'; fi; "
+        f"else echo '[rust-server-ext] [WARN] 缺少 {script}'; fi",
+    ]
+
+
 def _uses_pipeline_assets(cfg):
-    """pip_deps.txt 或 pre_commands.txt 是否引用了流水线资产。"""
+    """pip_deps.txt / pre_commands.txt / Rust 扩展准备是否引用流水线资产。"""
     needle = "SGLANG_PIPELINE_ASSETS"
     return (any(needle in c for c in cfg.run.pip_cmds)
-            or _pre_commands_use_assets(cfg))
+            or _pre_commands_use_assets(cfg)
+            or _any_suite_needs_rust_server_ext(cfg))
 
 
 def _pre_commands_use_assets(cfg):
@@ -1344,6 +1406,14 @@ def _docker_mount_args(cfg, output_dir, node=None, suffix=""):
         # evalscope 源码 (与 repo 同模式: 同路径挂载; 节点缺目录时 docker 建空
         # 目录, 由初始化脚本的条件软链兜底回退在线安装)
         "-v", shlex.quote(f"{cfg.run.repo}:{cfg.run.repo}"),
+    ]
+    if _any_suite_needs_rust_server_ext(cfg):
+        # workspace 级 Rust 扩展缓存目录 (按需准备脚本使用
+        # RUST_EXT_CACHE_ROOT=<workspace>/npu-pkgs/rust; 同路径挂载,
+        # 共享 workspace 时多节点自动复用; 无用例需要时不创建/不挂载)
+        cache_root = f"{cfg.run.workspace}/npu-pkgs"
+        args += ["-v", shlex.quote(f"{cache_root}:{cache_root}")]
+    args += [
         "-v", shlex.quote(f"{cfg.run.workspace}/evalscope:"
                           f"{cfg.run.workspace}/evalscope"),
         "-v", shlex.quote(f"{output_dir}:/output"),
@@ -1406,9 +1476,11 @@ def _build_cmd(cfg, suite, node, node_run_dir, role=None, extra_env=None,
     d = cfg.run.docker
     container = f"sgl-pipeline-{suite.name}" + (f"-{role}" if role else "")
 
-    # 容器内命令: 初始化 → requests 补丁 → 自定义预执行命令 → 用例
+    # 容器内命令: 初始化 → requests 补丁 → 自定义预执行命令 → 按需准备 Rust 扩展 → 用例
     parts = (["set -euo pipefail"] + _container_init_parts(cfg)
              + [_REQUESTS_NO_VERIFY_SH] + _pre_command_parts(cfg))
+    if _suite_needs_rust_server_ext(cfg, suite):
+        parts += _rust_ext_ensure_parts(cfg)
     cmd = (f"cd {shlex.quote(cfg.run.repo)} && "
            f"python3 -u {shlex.quote(suite.file)} -f")
     # 不用 "| tee": 用例泄漏的子进程 (如 PD 分离 router 的 sglang_router) 会继承
@@ -1512,6 +1584,10 @@ def _build_shared_container_cmd(cfg, node, runs_dir):
     # 复用 (文件替换/打补丁类命令无需逐条重复执行); 失败则初始化失败,
     # 该节点单机用例全部跳过
     init += _pre_command_parts(cfg)
+    # 该节点分配到的单机用例有需要 Rust server 扩展的: 按需检查缓存/编译
+    # (没有需要则完全不触发, 不影响其他节点/用例)
+    if _node_needs_rust_server_ext(cfg, node):
+        init += _rust_ext_ensure_parts(cfg)
     inner = (
         "(\n" + "\n".join(["set -euo pipefail"] + init) + "\n)"
         f" > /output/.init.log{tag} 2>&1\n"
@@ -1971,7 +2047,9 @@ def execute_multinode_suite(cfg, suite, run_id, local_run_dir, dry_run=False):
                     return
                 # 流水线资产 (pre_commands.txt 引用了 $SGLANG_PIPELINE_ASSETS
                 # 时): 分发到本角色 tmp 目录, 容器内即 /tmp/sglang_pipeline_assets
-                if _pre_commands_use_assets(cfg) and _stage_pipeline_assets(
+                if (_pre_commands_use_assets(cfg)
+                        or _suite_needs_rust_server_ext(cfg, suite)) \
+                        and _stage_pipeline_assets(
                         node, f"{node_run_dir}/tmp/{_PIPELINE_ASSETS_DIRNAME}",
                         dry_run) != 0:
                     rc[key] = -1
@@ -2204,7 +2282,9 @@ def execute_multinode_tp_suite(cfg, suite, run_id, local_run_dir, dry_run=False)
                     return
                 # 流水线资产 (pre_commands.txt 引用了 $SGLANG_PIPELINE_ASSETS
                 # 时): 分发到本角色 tmp 目录, 容器内即 /tmp/sglang_pipeline_assets
-                if _pre_commands_use_assets(cfg) and _stage_pipeline_assets(
+                if (_pre_commands_use_assets(cfg)
+                        or _suite_needs_rust_server_ext(cfg, suite)) \
+                        and _stage_pipeline_assets(
                         node, f"{node_run_dir}/tmp/{_PIPELINE_ASSETS_DIRNAME}",
                         dry_run) != 0:
                     rc[key] = -1

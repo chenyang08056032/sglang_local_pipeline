@@ -542,7 +542,7 @@ cp $SGLANG_PIPELINE_ASSETS/patch/decode.py /sgl-workspace/sglang/python/sglang/s
 cp $SGLANG_PIPELINE_ASSETS/patch/scheduler.py /sgl-workspace/sglang/python/sglang/srt/managers/scheduler.py
 ```
 
-命令要用的文件放在流水线已有的 `assets/patch/` 目录（已预建，与 `assets/numactl` 等内置资产分开，不用新增顶层目录）。该目录内除 `.gitignore` 外的文件不入库，可直接放本地补丁文件。流水线会自动分发到每个节点，容器内用 `$SGLANG_PIPELINE_ASSETS/patch/` 引用（即 `/tmp/sglang_pipeline_assets/patch`），**文件只需在执行机保留一份**。
+命令要用的文件放在流水线已有的 `assets/patch/` 目录（已预建，与 `assets/numactl`、`assets/rust` 等内置资产分开，不用新增顶层目录）。该目录内除 `.gitignore` 外的文件不入库，可直接放本地补丁文件。流水线会自动分发到每个节点，容器内用 `$SGLANG_PIPELINE_ASSETS/patch/` 引用（即 `/tmp/sglang_pipeline_assets/patch`），**文件只需在执行机保留一份**。
 
 - 命令在**容器内**执行：单机用例在该节点共享容器初始化时执行一次（该节点全部单机用例复用）；多机用例每个角色/节点容器启动用例前各执行一次
 - 文件内容原样作为 shell 命令嵌入执行，支持注释和多行语法；任一条返回非 0 即中止：单机=该节点共享容器初始化失败（该节点单机用例全部跳过），多机=该角色用例失败。单机日志在 `runs/{run_id}/.init.log.{host}`，多机在对应角色容器输出里；均有 `[pre_commands] 执行 configs/pre_commands.txt` 标记
@@ -557,7 +557,18 @@ run:
 
 - 改 sglang 代码前先确认用例实际加载的路径：`python3 -c "import sglang; print(sglang.__file__)"`。流水线挂载的仓在 `{workspace}/sglang`，镜像自带的代码常在 `/sgl-workspace/sglang`，两者不是同一份
 
-### 4.6 完整配置示例（仓缺失时由流水线 clone）
+### 4.6 Rust server 扩展（`_server*.so`）按需准备（零配置）
+
+少数用例依赖 `SGLANG_RUST_SERVER=1`/gRPC 前端，需要 `sglang/srt/rust_extensions/_server*.so`。流水线会自动处理，无需配置：
+
+- **自动检测**：执行机扫描本次选中用例的源码，命中 `SGLANG_RUST_SERVER`、`rust_extensions._server`、`PREBUILT_RUST_EXT_DIR` 即判定需要；只对分到这类用例的节点/角色容器触发，其他节点完全不受影响；
+- **执行时机**：单机用例在该节点共享容器初始化时执行一次；多机用例在对应角色容器启动用例前执行；日志在 `.init.log.{host}` / 角色输出里，带 `[rust-server-ext]` 前缀；
+- **编译来源**：严格使用容器内 `import sglang` 对应的源码树（要求有 `setup.py` 与 `../rust`），不使用挂载的 `{workspace}/sglang` 仓库；脚本为 `assets/rust/ensure_rust_server_ext.sh`；
+- **缓存**：首次检查/安装构建依赖（`protoc` 需镜像自带；`setuptools-rust`、Rust 工具链按需安装，crates 走 rsproxy 镜像）并编译约 10 分钟，产物缓存在 `{workspace}/npu-pkgs/rust/<镜像名hash>/<源码+ABI+glibc指纹>/`；流水线自动把 `{workspace}/npu-pkgs` 同路径挂进容器。后续同镜像同源码运行命中缓存秒级复制；换镜像/源码变化自动失效重编；workspace 在共享存储上时多节点共用一份；
+- **失败处理**：准备失败只打印 `[rust-server-ext] [WARN]`，不中断共享容器初始化，不影响同节点其他用例；需要扩展的用例会因缺少 `.so` 在 `setUpClass` 明确报错（不会静默 skip）；
+- **手动清理/重编**：删除 `{workspace}/npu-pkgs/rust/` 下对应目录即可强制下次重编。
+
+### 4.7 完整配置示例（仓缺失时由流水线 clone）
 
 ```yaml
 run:
@@ -613,6 +624,7 @@ suites:
 
 ```
 {workspace}/
+├── npu-pkgs/   ← Rust 扩展按需编译缓存（按镜像/源码指纹分目录，可删除重编）
 ├── runs/       ← 节点侧原始产物（容器挂载写入，始终保留）
 │   └── {run_id}/
 │       ├── .init.log       # 共享容器初始化日志（排查依赖安装看这个）
