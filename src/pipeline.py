@@ -1217,12 +1217,12 @@ def _vendor_env_parts():
     单机用例 docker exec 不继承容器 init 进程 source 的环境, 每条都要重新 source。"""
     return [
         "set +u",
-        "source /usr/local/Ascend/ascend-toolkit/latest/set_env.sh || true",
-        "source /usr/local/Ascend/nnal/atb/set_env.sh || true",
-        "source /usr/local/Ascend/ascend-toolkit/latest/opp/vendors/"
-        "customize/bin/set_env.bash || true",
-        "source /usr/local/Ascend/ascend-toolkit/latest/opp/vendors/"
-        "custom_transformer/bin/set_env.bash || true",
+        "for f in "
+        "/usr/local/Ascend/ascend-toolkit/latest/set_env.sh "
+        "/usr/local/Ascend/nnal/atb/set_env.sh "
+        "/usr/local/Ascend/ascend-toolkit/latest/opp/vendors/customize/bin/set_env.bash "
+        "/usr/local/Ascend/ascend-toolkit/latest/opp/vendors/custom_transformer/bin/set_env.bash; do "
+        "[ -f \"$f\" ] && source \"$f\" || true; done",
         "set -u",
     ]
 
