@@ -1,9 +1,9 @@
-# A5 全量流水线: 3 节点均分 175 个单机用例并行执行
+# A5 全量流水线: 2 节点均分 170 个单机用例并行执行
 # 用法: python3 src/run.py --config configs/full_a5.yaml
 run:
   workspace: /mnt/share/dzc/sglang
   docker:
-    image: swr.cn-southwest-2.myhuaweicloud.com/base_image/dockerhub/lmsysorg/sglang:cann9.1.0-950-B072
+    image: ascend-gy-4bm1ft.swr-pro.myhuaweicloud.com/base_image/ascend-ci/sglang:cann9.2.0-950-ent-B092
     extra_mounts:
       - "/mnt/share:/mnt/share"
       - "/mnt/share/dzc/hub:/mnt/share/dzc/hub"
@@ -12,28 +12,28 @@ run:
       - "/mnt/share/dzc/data/sgl_eval:/root/.cache/sgl_eval"
       - "/mnt/share/dzc/data/sglang:/root/.cache/sglang"
       - "/etc/hccl_rootinfo.json:/etc/hccl_rootinfo.json"
+      - "/lib/route.conf:/lib/route.conf"
+      - "/etc/hixlep:/etc/hixlep"
   a5_env:
     ASCEND_USE_FIA: "1"
   datasets:
     - /mnt/share/dzc/data/modelscope/hub/datasets/test.jsonl
     - /mnt/share/dzc/data/modelscope/hub/datasets/ShareGPT_V3_unfiltered_cleaned_split.json
   env:
-    http_proxy: "http://141.3.245.240:30066"
-    https_proxy: "http://141.3.245.240:30066"
+    http_proxy: "http://141.5.97.204:3128"
+    https_proxy: "http://141.5.97.204:3128"
     GIT_SSL_NO_VERIFY: "true"
     PIP_INDEX_URL: "https://pypi.tuna.tsinghua.edu.cn/simple"
     PIP_RETRIES: "5"
     PIP_TIMEOUT: "120"
   init_timeout_minutes: 120
 nodes:
-  - host: 141.61.45.113
+  - host: 141.61.49.198
     arch: a5
-  - host: 141.61.45.118
-    arch: a5
-  - host: 141.61.45.119
+  - host: 141.61.49.195
     arch: a5
 suites:
-  # 单机用例: node 省略——多节点时按负载均分到各节点并行执行; name 默认取 file basename
+  # 单机用例: node 省略, 多节点时按负载均分到各节点并行执行; name 默认取 file basename
   - file: test/registered/npu/basic_function/parallel_strategy/expert_parallelism/test_npu_expert_distribution_recorder_mode.py
   - file: test/registered/npu/basic_function/HiCache/test_npu_hierarchical_cache_mutually_exclusive.py
   - file: test/registered/npu/basic_function/offloading/test_npu_cpu_offload_gb.py
@@ -46,7 +46,7 @@ suites:
   - file: test/registered/npu/basic_function/optimization_debug_options/test_npu_embedding_interpolation.py
   - file: test/registered/npu/basic_function/msprobe/test_npu_msprobe_dump_config.py
   - file: test/registered/npu/basic_function/Custom_weight_loader/test_npu_remote_instance_weight_loader.py
-  - file: test/registered/npu/basic_function/parallel_strategy/expert_parallelism/test_npu_deepep_low_latency_qwen3_30b_a3b_w8a8.py
+  - file: test/registered/npu/basic_function/parallel_strategy/expert_parallelism/test_npu_deepep_low_latency_qwen3_next.py
   - file: test/registered/npu/basic_function/parallel_strategy/expert_parallelism/test_npu_eplb_min_rebalancing_utilization_threshold.py
   - file: test/registered/npu/basic_function/HiCache/test_npu_hierarchical_cache_ttft_mha.py
   - file: test/registered/npu/basic_function/HiCache/test_npu_hicache_io_backend.py
@@ -143,7 +143,6 @@ suites:
   - file: test/registered/npu/basic_function/parameter/test_npu_warmups.py
   - file: test/registered/npu/basic_function/HiCache/test_npu_hicache.py
   - file: test/registered/npu/basic_function/HiCache/test_npu_hicache_storage_file_backend.py
-  - file: test/registered/npu/basic_function/dllm/test_npu_llada2_mini.py
   - file: test/registered/npu/basic_function/offloading/test_npu_offload_group_size.py
   - file: test/registered/npu/basic_function/optimization_debug_options/test_npu_no_extra_forked_npu_context.py
   - file: test/registered/npu/basic_function/optimization_debug_options/test_npu_cuda_graph_bs.py
@@ -175,7 +174,6 @@ suites:
   - file: test/registered/npu/basic_function/logging/test_npu_enable_request_time_stats_logging.py
   - file: test/registered/npu/basic_function/api_related/test_npu_api_related_tool_call.py
   - file: test/registered/npu/basic_function/parameter/test_npu_fim_completion.py
-  - file: test/registered/npu/interface/test_npu_openai_function_calling.py
   - file: test/registered/npu/basic_function/HiCache/test_npu_hicache_storage_runtime_attach_detach.py
   - file: test/registered/npu/basic_function/logging/test_npu_tracing_disaggregation.py
   - file: test/registered/npu/basic_function/optimization_debug_options/test_npu_enable_tokenizer_batch_encode.py
@@ -194,7 +192,6 @@ suites:
   - file: test/registered/npu/basic_function/lora/test_npu_wait_threshold.py
   - file: test/registered/npu/basic_function/kernel_backends/test_npu_json_mode.py
   - file: test/registered/npu/basic_function/kernel_backends/test_npu_mm_attention_backend.py
-  - file: test/registered/npu/basic_function/speculative_inference/test_npu_skip_dp_mlp_sync.py
   - file: test/registered/npu/basic_function/speculative_inference/test_npu_dflash_speculative.py
   - file: test/registered/npu/basic_function/speculative_inference/test_npu_speculative_multi_npu.py
   - file: test/registered/npu/basic_function/speculative_inference/test_npu_adaptive_speculative.py
@@ -204,8 +201,6 @@ suites:
   - file: test/registered/npu/basic_function/logging/test_npu_log_level.py
   - file: test/registered/npu/basic_function/memory_and_scheduling/test_npu_dynamic_chunking.py
   - file: test/registered/npu/basic_function/optimization_debug_options/test_npu_image_processor_backend.py
-  - file: test/manual/ascend/basic_function/test_npu_rl_on_policy_target_gsm8k.py
   - file: test/registered/npu/basic_function/For_Multi-Modal/test_npu_mm_process.py
   - file: test/registered/npu/basic_function/memory_and_scheduling/test_npu_swa_full_tokens_ratio.py
-  - file: test/manual/ascend/basic_function/deterministic/test_npu_train_infer_consistency.py
-  - file: test/manual/ascend/basic_function/deterministic/test_npu_batch_invariance.py
+  - file: test/registered/npu/basic_function/dllm/test_npu_llada2_mini_fdfo.py
